@@ -3759,6 +3759,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "irc-client"
+version = "0.1.0"
+dependencies = [
+ "blitstr2",
+ "gam",
+ "ime-plugin-api",
+ "log 0.4.22",
+ "modals",
+ "num-derive 0.4.2",
+ "num-traits",
+ "pddb",
+ "rustls",
+ "tls",
+ "xous 0.9.70 (registry+https://github.com/rust-lang/crates.io-index)",
+ "xous-api-log",
+ "xous-api-names",
+ "xous-api-ticktimer",
+ "xous-ipc 0.10.10 (registry+https://github.com/rust-lang/crates.io-index)",
+]
+
+[[package]]
 name = "is-terminal"
 version = "0.4.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4131,6 +4152,27 @@ dependencies = [
  "quote",
  "regex",
  "serde_json",
+]
+
+[[package]]
+name = "localwiki"
+version = "0.1.0"
+dependencies = [
+ "blitstr2",
+ "gam",
+ "log 0.4.22",
+ "modals",
+ "num-derive 0.4.2",
+ "num-traits",
+ "pddb",
+ "serde",
+ "serde_json",
+ "tls",
+ "ureq",
+ "url",
+ "xous 0.9.70 (registry+https://github.com/rust-lang/crates.io-index)",
+ "xous-api-log",
+ "xous-api-names",
 ]
 
 [[package]]
@@ -4723,6 +4765,7 @@ dependencies = [
 name = "ollama-client"
 version = "0.1.0"
 dependencies = [
+ "blitstr2",
  "gam",
  "ime-plugin-api",
  "log 0.4.22",
@@ -4732,6 +4775,7 @@ dependencies = [
  "num-traits",
  "pddb",
  "serde",
+ "serde_json",
  "tls",
  "ureq",
  "xous 0.9.70 (registry+https://github.com/rust-lang/crates.io-index)",

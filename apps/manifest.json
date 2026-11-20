@@ -96,6 +96,18 @@
             }
         }
     },
+    "irc-client": {
+        "context_name": "irc chat",
+        "menu_name": {
+            "appmenu.irc-client": {
+                "en": "IRC Chat",
+                "en-tts": "I R C Chat",
+                "fr": "IRC Chat *EN*",
+                "ja": "IRC Chat *EN*",
+                "zh": "IRC Chat *EN*"
+            }
+        }
+    },
     "chat-test": {
         "context_name": "Chat UI test",
         "menu_name": {

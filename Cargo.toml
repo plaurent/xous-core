@@ -79,6 +79,7 @@ members = [
   "apps/localwiki",
   "apps/sidplayer",
   "apps/ollama-client",
+  "apps/irc-client",
   "apps/hello",
   "apps/mtxchat",
   "apps/mtxcli",
