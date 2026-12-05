@@ -117,8 +117,11 @@ password is visible while you enter it.
 - A failed first connection is reported in the server window (window 1) and is
   not retried automatically.
 - Server `PING`s are answered by the connection thread itself, so the link stays
-  up while you're in a menu. After a minute of silence the app pings the server;
-  a server that stays silent is treated as gone.
+  up while you're in a menu. Whenever the link has been quiet for 25 seconds the
+  app pings the server. This is required, not just a health check: the Xous
+  network stack closes a socket that receives nothing for 60 seconds (the
+  connect timeout), which an idle channel would otherwise trigger. A server
+  that stops answering is treated as gone.
 
 ## How it works
 

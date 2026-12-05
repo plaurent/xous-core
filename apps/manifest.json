@@ -84,6 +84,18 @@
             }
         }
     },
+    "amber": {
+        "context_name": "amber",
+        "menu_name": {
+            "appmenu.amber": {
+                "en": "Amber array language",
+                "en-tts": "Amber array language",
+                "fr": "Langage de tableaux Amber",
+                "ja": "Amber 配列言語",
+                "zh": "Amber 数组语言"
+            }
+        }
+    },
     "ollama-client": {
         "context_name": "ollama chat",
         "menu_name": {

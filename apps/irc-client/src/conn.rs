@@ -8,12 +8,18 @@
 //! batch, not once per line, so a MOTD or NAMES burst costs a single wake-up.
 //!
 //! The thread answers server `PING`s itself, so the connection stays up even
-//! while the UI thread is blocked in a modal dialog. It also sends its own
-//! `PING` after [`IDLE_PING`] of silence: with the socket's connect timeout set,
-//! smoltcp aborts the connection if what we send goes unanswered for that long
-//! (services/net passes the connect timeout to smoltcp's `set_timeout()`, which
-//! only fires while sent data is waiting for a reply) — so a dead link is
-//! noticed within a minute or two instead of never.
+//! while the UI thread is blocked in a modal dialog.
+//!
+//! It also keeps the link busy with its own `PING` every [`IDLE_PING`] of
+//! silence. That is not optional: services/net passes the connect timeout to
+//! smoltcp's `set_timeout()`, and smoltcp then closes the socket once
+//! [`CONNECT_TIMEOUT`] passes without *any* packet from the server — idle or not
+//! (`remote_last_ts` is only refreshed by incoming packets). An idle IRC
+//! connection is silent for minutes between server pings, so without our own
+//! traffic the local stack drops it, and the next read sees a bare EOF (rustls:
+//! "peer closed connection without sending TLS close_notify"). Each of our
+//! pings draws at least a TCP ACK and a `PONG`, which resets that timer; a link
+//! that really is dead still gets dropped within [`CONNECT_TIMEOUT`].
 //!
 //! When TLS is enabled the server's certificate chain must be trusted first
 //! (the Precursor ships with no root CAs): [`ensure_trusted`] probes the chain
@@ -34,15 +40,18 @@ use crate::config::Config;
 /// How long a read waits for data before checking the outbox again. This is the
 /// worst-case delay before a typed message goes out.
 const POLL: Duration = Duration::from_millis(250);
-/// Connect timeout — and, per the module docs, how long sent data may go
-/// unanswered before the network stack drops the connection.
+/// Connect timeout — and, per the module docs, how long the network stack lets
+/// the connection go without receiving anything before it closes it.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Read timeout while the TLS handshake runs (before the short poll applies).
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
-/// Send our own `PING` after this long without hearing from the server.
-const IDLE_PING: Duration = Duration::from_secs(60);
-/// Give up on a server that has been silent this long despite our pings.
-const DEAD_AFTER: Duration = Duration::from_secs(200);
+/// Send our own `PING` after this long without hearing from the server, and
+/// again every time this much more passes. Must stay well under
+/// [`CONNECT_TIMEOUT`] so a reply always lands in time (see the module docs).
+const IDLE_PING: Duration = Duration::from_secs(25);
+/// Give up on a server whose TCP stack still answers but whose IRC side has
+/// sent nothing (not even a `PONG`) for this long.
+const DEAD_AFTER: Duration = Duration::from_secs(150);
 /// A line longer than this without a newline is garbage; drop it.
 const MAX_LINE: usize = 16 * 1024;
 
@@ -201,7 +210,7 @@ fn run(shared: &Arc<Mutex<Shared>>, config: &Config, cid: xous::CID) -> Result<(
     let mut rx: Vec<u8> = Vec::new();
     let mut buf = [0u8; 2048];
     let mut last_rx = Instant::now();
-    let mut pinged = false;
+    let mut last_ping = Instant::now();
     loop {
         let (out, stop) = {
             let mut s = shared.lock().unwrap();
@@ -223,7 +232,6 @@ fn run(shared: &Arc<Mutex<Shared>>, config: &Config, cid: xous::CID) -> Result<(
             Ok(0) => return Err(String::from("The server closed the connection.")),
             Ok(n) => {
                 last_rx = Instant::now();
-                pinged = false;
                 rx.extend_from_slice(&buf[..n]);
                 let mut lines = Vec::new();
                 while let Some(pos) = rx.iter().position(|&b| b == b'\n') {
@@ -265,6 +273,11 @@ fn run(shared: &Arc<Mutex<Shared>>, config: &Config, cid: xous::CID) -> Result<(
                     e.kind(),
                     ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
                 ) => {}
+            // the socket was closed under the TLS session: by the server, or by
+            // the network stack after a stretch with no reply (see the module docs)
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof => {
+                return Err(String::from("The connection was closed (network dropped or server hung up)."));
+            }
             Err(e) => return Err(format!("Lost the connection ({}).", e)),
         }
 
@@ -272,8 +285,8 @@ fn run(shared: &Arc<Mutex<Shared>>, config: &Config, cid: xous::CID) -> Result<(
         if idle >= DEAD_AFTER {
             return Err(format!("The server stopped answering ({}s of silence).", idle.as_secs()));
         }
-        if idle >= IDLE_PING && !pinged {
-            pinged = true;
+        if idle >= IDLE_PING && last_ping.elapsed() >= IDLE_PING {
+            last_ping = Instant::now();
             stream.write_all(b"PING :keepalive\r\n").map_err(|e| format!("Lost the connection ({}).", e))?;
         }
     }
