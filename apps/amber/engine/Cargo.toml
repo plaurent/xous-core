@@ -1,0 +1,14 @@
+[package]
+name = "amber-engine"
+version = "0.1.0"
+authors = ["Patryk Laurent <patryk@pakl.net>"]
+edition = "2021"
+description = "The Amber array-language interpreter (C, AGPLv3) built for Xous, with a safe Rust API"
+license = "AGPL-3.0-only"
+build = "build.rs"
+
+[dependencies]
+log = "0.4.14"
+
+[build-dependencies]
+cc = "1.0"

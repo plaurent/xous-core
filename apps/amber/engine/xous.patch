@@ -1,0 +1,397 @@
+diff -ruN -x libamber.map -x xous src/0.c csrc/0.c
+--- a/0.c	2026-12-04 17:20:18
++++ b/0.c	2026-12-04 18:00:28
+@@ -79,14 +79,29 @@
+  // lets the initializer determine the real size (so both problems go away
+  // at once: no overrun, and `ns` is finally correct) and keeps working
+  // automatically as genfs.py's file list grows or shrinks.
+- Z ST{C*a,p[16];N n;}s[]={{.a=""},{.a=""},//s:storage,
++ #if defined(xous)   //xous: longer names (edlin files) and more free slots
++ #define VFSNM 64
++ #define VFSFREE {0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0},{0}
++ I amb_host_fetch(S p,C**a,N*n);   //xous: a file the VFS lacks, from the host (edlin's PDDB dict). 0 when found
++ #else
++ #define VFSNM 16
++ #define VFSFREE {0},{0},{0},{0},{0},{0},{0},{0}
++ #endif
++ Z ST{C*a,p[VFSNM];N n;}s[]={{.a=""},{.a=""},//s:storage,
+   #include"o/w/fs.h"
+-  {0},{0},{0},{0},{0},{0},{0},{0}   //2.8.0: free slots (a 0), for files the page hands in (vfsadd) or Amber creates
++  VFSFREE   //2.8.0: free slots (a 0), for files the page hands in (vfsadd) or Amber creates
+  };Z ST{C i;N o;}d[8]={{.i=1},{.i=1},{.i=1}};Z CO I ns=L(s),nd=L(d);//d:fd table
+  #define FI P((U)f>=nd||!d[f].i,EBADF)I i=d[f].i;//validate fd "f" and get inode "i"
+- I open(S p,I v,...)_(I m=SL(p);P(m>=SZ s[0].p,ENAMETOOLONG)I i=0;W(i<ns&&strcmp(s[i].p,p),i++)
++ I vfsadd(S p,C*a,N n);
++ Z I vopen(S p,I v,...)_(I m=SL(p);P(m>=SZ s[0].p,ENAMETOOLONG)I i=0;W(i<ns&&strcmp(s[i].p,p),i++)
++ #if defined(xous)
++  I(i>=ns&&!(O_CREAT&v),C*a=0;N n=0;I(!amb_host_fetch(p,&a,&n)&&!vfsadd(p,a,n),i=0;W(i<ns&&strcmp(s[i].p,p),i++)))
++ #endif
+   I(i>=ns,P(O_CREAT&~v,ENOENT)i=0;W(i<ns&&s[i].a,i++)P(i>=ns,ENOSPC)s[i].a="";s[i].n=0;MC(s[i].p,p,m))
+   I f=0;W(f<nd&&d[f].i,f++)P(f>=nd,EMFILE)d[f].i=i;d[f].o=0;f)
++ //xous: the store's open gives an error as its (positive) errno, ENOENT 2 looking like stderr; callers
++ //test for a negative fd. A real fd is 3..nd-1, which no errno is
++ I open(S p,I v,...)_(I f=vopen(p,v);f>2&&f<nd?f:(errno=f,-1))
+  //2.8.0: a file from the page (a CSV dropped on the notepad): its name p, n bytes at a, which the store keeps. A name
+  //already there is replaced. 0, or ENAMETOOLONG / ENOSPC
+  I vfsadd(S p,C*a,N n)_(I m=SL(p);P(!m||m>=SZ s[0].p,ENAMETOOLONG)I i=2;W(i<ns&&strcmp(s[i].p,p),i++)
+@@ -98,8 +113,14 @@
+  off_t lseek(I f,off_t o,I w)_(FI;o=w==SEEK_CUR?o+d[f].o:w==SEEK_END?o+s[i].n:w==SEEK_SET?o:-1;P(o<0,EINVAL)d[f].o=o)
+  I fstat(I f,ST stat*r)_(FI;I n=s[i].n;
+   *r=(TY(*r)){.st_ino=i,.st_mode=S_IFCHR,.st_nlink=1,.st_size=n,.st_blksize=512,.st_blocks=n+511>>9};0)
++ #if defined(xous)   //xous: a failed allocation is MAP_FAILED (mm() then says OOM), and unmapping frees
++ V js_free(V*,N);
++ V*mmap(V*a,N n,I pr,I fl,I f,off_t o)_(I(!a,a=js_alloc(n);P(!a,(V*)-1))P(f<0,a)P(f>=nd||!d[f].i,(V*)-1)I i=d[f].i;MC(a,s[i].a+o,n);a)
++ I munmap(V*p,N n)_(js_free(p,n);0)
++ #else
+  V*mmap(V*a,N n,I pr,I fl,I f,off_t o)_(I(!a,a=js_alloc(n))P(f<0,a)P(f>=nd||!d[f].i,(V*)-1)I i=d[f].i;MC(a,s[i].a+o,n);a)
+  I munmap(I f,I n)_(0)
++ #endif
+  I gettimeofday(ST timeval*a,V*b)_(js_time((V*)&a->tv_sec,(V*)&a->tv_usec);0)
+  V exit(I v){js_exit(v);}
+  // dup() has no stub here in the same way dup2/fork/execve below do, even
+@@ -137,14 +158,18 @@
+  ST dirent*readdir(DIR*x)_((V*)0)
+  I closedir(DIR*x)_(0)
+ 
++ #if !defined(xous)   //xous: compiler_builtins / libc have these
+  V*memcpy (V*x,CO V*y,N n)_(C*p=x  ;S q=y  ;F(n,*p++=*q++)x)
+  V*memrcpy(V*x,CO V*y,N n)_(C*p=x+n;S q=y+n;F(n,*--p=*--q)x)
+  V*memmove(V*x,CO V*y,N n)_((y<x&&x<y+n?memrcpy:memcpy)(x,y,n))
+  V*memset(V*x,I v,N n)_(C*p=x;F(n,*p++=v);x)
++ #endif
+  V*memchr(CO V*x,I v,N n)_(S s=x;F(n,P(s[i]==v,(V*)(s+i)))(V*)0)
+  V*memmem(CO V*x,N m,CO V*y,N n)_(S p=x,q=y;F((L)m-(L)n+1,P(!memcmp(p+i,q,n),(V*)(p+i)))(V*)0)
+  I memcmp(CO V*x,CO V*y,N n)_(S s=x,t=y;F(n,I v=*s++-*t++;P(v,v))0)
++ #if !defined(xous)
+  N strlen(S s)_(S p=s;W(1,W v=~*(W*)(V*)p;v&=v>>1;v&=v>>2;v&=v>>4;v&=0x0101010101010101ll;B(v)p+=8)W(*p,p++)p-s)
++ #endif
+  C*strchr(CO C*s,I v)_(W(1,P(*s==v,(V*)s)P(!*s++,(V*)0))(V*)0)
+  C*strstr(CO C*p,CO C*q)_(memmem(p,SL(p),q,SL(q)))
+  I strcmp(S p,S q)_(W(*p&&*p==*q,p++;q++)*p-*q)
+diff -ruN -x libamber.map -x xous src/4.c csrc/4.c
+--- a/4.c	2026-12-04 17:20:18
++++ b/4.c	2026-12-04 17:50:08
+@@ -2,7 +2,7 @@
+ Z I f(I*r,I n){
+  Z CO U s[]={2,3,5,7,11,13,17,19,23,29,31,37,41,43,47,53,59,61,67,71,73,79,83,89,97,101,103,107,109,113,127,131,137,139,149,151,157,163,167,173,179,181,191,193,197,199,211,223,
+   227,229,233,239,241,251,257,263,269,271,277,281,283,293,307,311,313,317,331,337,347,349,353,359,367,373,379,383,389,397};
+- I nr=L(s);W(nr&&n<=s[nr-1],nr--)MC(r,s,4*nr);P(nr<L(s),nr)I k=4,m=3*5*7*11,w=722;C t[2*m-1],a[1<<14];MS(t,0,SZ t);MS(a,0,SZ a);
++ I nr=L(s);W(nr&&n<=s[nr-1],nr--)MC(r,s,4*nr);P(nr<L(s),nr)I k=4,m=3*5*7*11,w=722;C t[2*m-1],a[1<<14]__attribute__((aligned(8)));   /*xous: aligned, as b reads it by words below (a misaligned load traps on RV32)*/MS(t,0,SZ t);MS(a,0,SZ a);
+  F(k,I p=r[i+1],j=p>>1;W(j<m<<3,t[j>>3]|=1<<(j&7);j+=p))cyc(t,m,SZ t);
+  for(I u=r[nr-1]+2;u<n;u+=8*SZ a){I v=MIN(n,u+8*SZ a),l=(v-u+1)>>1;MC(a,t+u/2%m*w%m,MIN(m,SZ a));cyc(a,m,SZ a);I i=k+1;
+   W(1,I p=r[i++];B((L)p*p>=v)for(I j=(2*p-1-(u+p-1)%(2*p))>>1;j<l;j+=p)a[j>>3]|=1<<(j&7))
+diff -ruN -x libamber.map -x xous src/a.h csrc/a.h
+--- a/a.h	2026-12-04 17:20:18
++++ b/a.h	2026-12-04 17:31:37
+@@ -38,6 +38,11 @@
+ // 64 costs 32 bytes of header per allocation and makes every payload cache-line
+ // aligned. The bucket-index constant in an() (m.c) is derived from log2(HD) and
+ // moves with it.
++#if defined(xous)   //xous: 8192 globals (128 KB), not 65536 (1 MB)
++#define NGLOB 8192
++#else
++#define NGLOB 65536
++#endif
+ #define HD 64ll//header + payload alignment (one cache line)
+ #define NI __attribute__((noinline))
+ #define ZN Z NI
+@@ -256,7 +261,7 @@
+ V eD(CO C*,U,U);//render a rich diagnostic from raw source bytes (e.c)
+ EX I amqshow;EX AM_TLS I amdiagq;//set while a load's qSQL probe runs: no diagnostic on this thread (e.c)
+ EX AM_TLS I amdiagshown;//set when a rich diagnostic was already rendered for the current error (e.c), per thread
+-EX A1*v1[];EX A2*v2[];EX AA*v8[];EX A gv[65536],cns,cn[],ci[2][5];EX I pg;EX TY(CO C[])vc,TS,Tw,TR,TT,TX,Tk;EX S*argv,*env;
++EX A1*v1[];EX A2*v2[];EX AA*v8[];EX A gv[NGLOB],cns,cn[],ci[2][5];EX I pg;EX TY(CO C[])vc,TS,Tw,TR,TT,TX,Tk;EX S*argv,*env;
+ 
+ //                    0  1  2  3  4  5  6  7  8  9 10 11..17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33..39
+ //                      () !i ,1 ,i ,i ,i ,i ,f "" ,` (dates) +m X!  5  6 .6 "c" ` {} 1+ ++ +/ +:  +  / 2:  (date)
+diff -ruN -x libamber.map -x xous src/amber_wasm.c csrc/amber_wasm.c
+--- a/amber_wasm.c	2026-12-04 17:20:18
++++ b/amber_wasm.c	2026-12-04 17:51:01
+@@ -31,10 +31,16 @@
+ #if defined(wasm)
+ #include "a.h"
+ 
++#if defined(xous)   // xous: a line from the keyboard; 8 KB, not 64
++#define INBUF_SZ (1<<13)
++#else
+ #define INBUF_SZ (1<<16)
++#endif
+ static char g_inbuf[INBUF_SZ];
+ 
+-static const char *dummy_argv[2] = {"amber", 0};
++// xous: a third entry -- kargs() takes the environment to start right after
++// argv's NULL (m.c AM_ENVP: a+n+1), and peach and `env walk it to a NULL
++static const char *dummy_argv[3] = {"amber", 0, 0};
+ 
+ __attribute__((export_name("amber_version")))
+ const char *amber_version(void) { return AMBER_VERSION; }
+diff -ruN -x libamber.map -x xous src/arena.c csrc/arena.c
+--- a/arena.c	2026-12-04 17:20:18
++++ b/arena.c	2026-12-04 17:36:21
+@@ -40,7 +40,11 @@
+ #include "arena.h"
+ #include <stdlib.h>
+ 
++#if defined(xous)   /* xous: 256 KB, made on first use (m.c no longer makes it at start-up) */
++#define ARENA_DEFAULT ((size_t)256u * 1024u)
++#else
+ #define ARENA_DEFAULT ((size_t)16u * 1024u * 1024u) /* 16 MB per thread */
++#endif
+ #define ARENA_ALIGN   ((size_t)64u)                 /* full cache line: AVX2/AVX-512 friendly */
+ 
+ /* Overflow blocks: when a single tick asks for more than the slab holds we
+diff -ruN -x libamber.map -x xous src/b.c csrc/b.c
+--- a/b.c	2026-12-04 17:20:18
++++ b/b.c	2026-12-04 17:59:00
+@@ -392,7 +392,17 @@
+ // to put it: a change anywhere else (one constant in src/2.c, here) moved run() 16 bytes and made nbody 7% slower, and
+ // that alignment luck is the 5-8% nbody swing seen between builds since 2.3. Pinned, unrelated changes no longer move it.
+ A run(A,CO A*,U)__attribute__((aligned(64)));
+-AX(run,Q(xto)Z AM_TLS_IE I d;P(++d>2048,d--,es8(a,n))/*d: per-thread VM recursion depth (peach workers run the VM concurrently)*/P(n-xk,d--,er8(a,n))UC*b=_V(xy),c,nl=_n(xA[3]);A own=0,l[nl+*b++],*s=l+L(l);FC(l,a,n)I(nl>n,FZ(l+n,nl-n))//virtual machine   //2.9.1: zeroes only the locals: a stack slot is written before it's read
++#if defined(xous)   //xous: the host's interrupt (glue.c), seen at every lambda call and loop back-jump;
++EX volatile I amb_intr;   //and a shallower recursion limit, for the interpreter thread's 2 MB stack
++#define VMDEPTH 1024
++#define VMINTR(a,n) P(amb_intr,d--,mrn(n,a),err0("interrupt"))
++#define VMTAIL &&!amb_intr   //interrupted, a tail call is an ordinary call, so run() sees it
++#else
++#define VMDEPTH 2048
++#define VMINTR(a,n)
++#define VMTAIL
++#endif
++AX(run,Q(xto)Z AM_TLS_IE I d;P(++d>VMDEPTH,d--,es8(a,n))VMINTR(a,n)/*d: per-thread VM recursion depth (peach workers run the VM concurrently)*/P(n-xk,d--,er8(a,n))UC*b=_V(xy),c,nl=_n(xA[3]);A own=0,l[nl+*b++],*s=l+L(l);FC(l,a,n)I(nl>n,FZ(l+n,nl-n))//virtual machine   //2.9.1: zeroes only the locals: a stack slot is written before it's read
+  // 2.9.1: every byte is a case (0 ends the code), so the switch is a 256-entry table: no range check and no separate
+  // test for the end, 10 instructions an opcode down to 6
+  W(1,c=*b++;S(c,                                                                                    //          |BYTES |          STACK        |         EFFECT
+@@ -404,7 +414,7 @@
+   C16(bg,A*p=l+c%16,x=*p;U(*--s=x)I(!_t0(x),xR))                                                               //get local |bg+i  |.. -> .. locals[i]     |
+   C16(bd,A*p=l+c%16,x=*p;U(*--s=x)*p=0)                                                             //del local |bd+i  |.. -> .. locals[i]     |locals[i]:NULL (freed)
+   C2(ba,bp,lba:;UC m=*b;A f=*s;                                                                          //apply|proj|ba,n  |.. z y x -> .. x[y;z]  |
+-   I(c==ba&&tlc(b+1)&&s+m+1==l+L(l)&&_t(f)==to&&_k(f)==m&&_n(_A(f)[3])+*(UC*)_V(_A(f)[1])<=L(l),        //tail call: the frame becomes f's
++   I(c==ba VMTAIL&&tlc(b+1)&&s+m+1==l+L(l)&&_t(f)==to&&_k(f)==m&&_n(_A(f)[3])+*(UC*)_V(_A(f)[1])<=L(l),        //tail call: the frame becomes f's
+     A t[8];MC(t,s+1,8*m);*s=0;MS(s+1,0,8*m);F(nl,A y=l[i];I(y,mr(y)))MS(l,0,SZ l);I(own,mr(own))
+     own=x=f;nl=_n(xA[3]);b=(UC*)_V(xy)+1;MC(l,t,8*m);s=l+L(l))
+    J(c==ba&&_t(f)==to&&_k(f)==m,b++;A x=f;s+=m;U(*s=x(run(x,s-m+1,m))))   //2.9.1: a lambda that takes them all, straight to its frame (_8 -> _1 -> run was 50 ns of a 75 ns call)
+@@ -426,7 +436,11 @@
+   C(bl,UC n=*b++;s+=n-1;*s=sqz(aV(tA,n,s-n+1)))                                                     //list      |bl,n  |.. y x -> .. (x;y)     |
+   C(bL,UC n=*b++;A x=*s;U(xtt||xN==n,*s=el(x))F(n,*--s=ii(x,n-1-i)))                                //unlist    |bL,n  |.. x -> .. x[0] x[1]   |
+   C(bj,UC n=*b++;b+=n)                                                                              //jump      |bj,n  |.. x -> ..             |PC+:n
+-  C(bk,CO UC*q=b;b=(UC*)q+2-(q[0]|(I)q[1]<<8))                                                      //jump back |bk,i,i|.. -> ..               |PC-:i (Amber 2.8.0: do, while)
++#if defined(xous)   //xous: interrupted, a loop doesn't go round again: it ends as though its condition failed
++  C(bk,CO UC*q=b;b=amb_intr?(UC*)q+2:(UC*)q+2-(q[0]|(I)q[1]<<8))
++#else
++  C(bk,CO UC*q=b;b=(UC*)q+2-(q[0]|(I)q[1]<<8))
++#endif                                                      //jump back |bk,i,i|.. -> ..               |PC-:i (Amber 2.8.0: do, while)
+   // 2.9.1: do's test and count in one: a packed counter over 0 counts down in place; anything else (a long, a float)
+   // goes the long way, as the code this replaces did (0<x, then -1+x), so the counts and the errors are as before
+   C(bD,A*p=l+b[0];UC n=b[1];b+=2;A x=*p;                                                             //do        |bD,i,n|.. -> ..               |locals[i]>0: locals[i]-:1, else PC+:n
+diff -ruN -x libamber.map -x xous src/inspect.c csrc/inspect.c
+--- a/inspect.c	2026-12-04 17:20:18
++++ b/inspect.c	2026-12-04 18:01:13
+@@ -36,7 +36,11 @@
+     fputs(buf, stdout);
+ }
+ 
++#if defined(xous)   /* xous: 256 rows (43 KB), not 4096 (688 KB) */
++#define IV_MAX 256
++#else
+ #define IV_MAX 4096
++#endif
+ typedef struct {
+     char name[64];
+     char type[24];
+@@ -187,7 +191,13 @@
+     if (!g_nrows) { iv_out("(empty workspace)\n"); fflush(stdout); return; }
+ 
+     static const char *H_NAME = "Name", *H_TYPE = "Type",
+-                       *H_SHAPE = "Shape / Length", *H_MEM = "Memory";
++                       *H_SHAPE =
++#if defined(xous)   /* xous: narrower, for the screen */
++                       "Shape"
++#else
++                       "Shape / Length"
++#endif
++                       , *H_MEM = "Memory";
+     size_t wn = strlen(H_NAME), wt = strlen(H_TYPE),
+            ws = strlen(H_SHAPE), wm = strlen(H_MEM);
+     for (int i = 0; i < g_nrows; i++) {
+diff -ruN -x libamber.map -x xous src/ln.c csrc/ln.c
+--- a/ln.c	2026-12-04 17:20:18
++++ b/ln.c	2026-12-04 17:39:03
+@@ -143,8 +143,14 @@
+ void  am_ln_statusbar(int on, const char *main, const char *info) {
+     (void)on; (void)main; (void)info;
+ }
++#if defined(xous)   /* xous: the screen's text grid (glue.c), for cutting wide tables */
++void amb_host_winsize(unsigned short *cols, unsigned short *rows);
++int   am_ln_term_cols(void) { unsigned short c = 0, r = 0; amb_host_winsize(&c, &r); return c ? c : 80; }
++int   am_ln_term_rows(void) { unsigned short c = 0, r = 0; amb_host_winsize(&c, &r); return r ? r : 24; }
++#else
+ int   am_ln_term_cols(void) { return 80; }
+ int   am_ln_term_rows(void) { return 24; }
++#endif
+ #else
+ 
+ /* ---- raw mode ------------------------------------------------------------ */
+diff -ruN -x libamber.map -x xous src/m.c csrc/m.c
+--- a/m.c	2026-12-04 17:20:18
++++ b/m.c	2026-12-04 18:01:46
+@@ -182,14 +182,19 @@
+ // -fPIC/shared), i.e. a single %fs-relative load, so the serial path is as fast
+ // as the old global array. Only a free-list miss (mb -> mm) or an oversized
+ // free (m0 -> mu) reaches the reg[] lock.
+-Z AM_TLS_IE A bkt[24];DBG(Z U lck;)
++#if defined(xous)   //xous: 1 MiB regions (HD<<14), not 1 GiB; bigger blocks are mapped one by one
++#define NBKT 14
++#else
++#define NBKT 24
++#endif
++Z AM_TLS_IE A bkt[NBKT];DBG(Z U lck;)
+ // 2.9.1: the depot. A block goes back on the list of the thread that frees it, so what peach workers made and the
+ // parent let go of piled up on the parent's lists while the workers mapped new memory every call (20 calls of 200 MB
+ // of results grew to 3.1 GB, a page fault each 4 KB). Now peach hands the parent's lists in as whole chains when it
+ // starts a job (mgive, a pointer per class), and a thread whose list is empty takes a chain from here before it
+ // splits a bigger block or maps more. Locked only in a peach scope, as the region table.
+ #define DCH 64
+-Z ST{A h[DCH];U n;}dep[24];
++Z ST{A h[DCH];U n;}dep[NBKT];
+ #if !defined(wasm)
+ Z pthread_mutex_t g_dep_mx=PTHREAD_MUTEX_INITIALIZER;
+ #define DLK() do{if(ray_rc_sync)pthread_mutex_lock(&g_dep_mx);}while(0)
+@@ -325,7 +330,12 @@
+ // ids. Ids are byte-for-byte what the old table assigned for the same intern
+ // order, so nothing that stores or compares ids changes.
+ #if defined(wasm)
+-Z C s0a[1<<20];Z C*s0=s0a,*s1=s0a+1,*sE=s0a+SZ s0a;
++#if defined(xous)   //xous: 256 KB of symbol text, not 1 MB
++Z C s0a[1<<18];
++#else
++Z C s0a[1<<20];
++#endif
++Z C*s0=s0a,*s1=s0a+1,*sE=s0a+SZ s0a;
+ #define SYMRESERVE() 1
+ #else
+ Z C*s0,*s1,*sE;
+@@ -365,7 +375,7 @@
+ // was 4096, and the next one ended the process). Static, so a slot never moves while a peach worker
+ // reads it; untouched pages cost nothing. Past the last, gi() returns slot 0 and sets gfull, which
+ // the compiler and gp() turn into a trappable 'limit.
+-Z U gd,gn;Z W gk[65536];A gv[65536];B gfull;
++Z U gd,gn;Z W gk[NGLOB];A gv[NGLOB];B gfull;
+ A evg(U i)_(err0(su((U)gk[i])))   //an undefined global: its name is the error, as q's 'x (2.9.0; it was 'value)
+ //ki compiles a call site's lambda with grt set: its names go to the root, on that thread only (\d is the process's,
+ //and peach workers read it as they run). GD is \d's namespace for a name, read only when \d is not the root
+@@ -587,7 +597,14 @@
+ Z A bst(S s)_(L n=s[-1]=='t'&&*s==':'?++s,pl(&s):1;S p=s;A x=N(pk(&p,10));x=N(cpl(aCm(s,p),x,0));L t=now();F(n,mr(Nx(run(x,0,0))))x(az((now()-t+500)/1000)))
+ // \v: walk the global symbol table (gk/gn/gd -- file-local to m.c) and hand
+ // each non-function global to inspect.[ch] for classification/formatting.
+-Z V iv_render(V){iv_begin();F(gn,I(gv[i],A x=gv[i];I(TU(_t(x)),continue)W k=gk[i];U ns=(U)(k>>32),sy=(U)k;C nb[80];I(ns,snprintf(nb,SZ nb,"%s.%s",su(ns),su(sy)))E(snprintf(nb,SZ nb,"%s",su(sy)))iv_add(nb,x)))iv_print();}
++#if defined(xous)   //xous: \v lists what the user defined, not the standard library's ~60 globals (glue.c marks where they end)
++//(and those of them the user has since assigned, as x: kargs makes x, the script's arguments, before anything)
++V*malloc(N);Z U vbase;Z A*vsnap;V amb_vmark(V){vbase=gn;vsnap=malloc(SZ(A)*(gn|1));I(vsnap,MC(vsnap,gv,SZ(A)*gn))E(vbase=0)}
++#define VSKIP(i) I(i<vbase&&gv[i]==vsnap[i],continue)
++#else
++#define VSKIP(i)
++#endif
++Z V iv_render(V){iv_begin();F(gn,VSKIP(i)I(gv[i],A x=gv[i];I(TU(_t(x)),continue)W k=gk[i];U ns=(U)(k>>32),sy=(U)k;C nb[80];I(ns,snprintf(nb,SZ nb,"%s.%s",su(ns),su(sy)))E(snprintf(nb,SZ nb,"%s",su(sy)))iv_add(nb,x)))iv_print();}
+ Z A bsv(S s)_(iv_render();au)
+ // \ast <expr>: parse-only tree visualizer (ast.h). Never compiles/runs `s`.
+ Z A bsast(S s)_(ast_cmd(s))
+@@ -646,7 +663,11 @@
+ V kinit(){Z B l;P(l)l=1;alloc_lock_init();pg=sysconf(_SC_PAGESIZE);A b[32],*c=b;
+  F(tS-tA+1,*c++=ce[tA+i]=an(0,tA+i))F(tSP-tDT+1,*c++=ce[tDT+i]=an(0,tDT+i))*c++=ce[tm]=am(emp(tS),emp(tA));_x(ce[tA])=_R(ce[tC]);ce[tM]=ce[tA];F(tn-ti,Q(!ce[i+ti]);ce[i+ti]=ce[tA])//empties
+  cn[tA]=ce[tC];*c++=cn[ti]=cn[tl]=al(NL);F(tL-tE+1,cn[tE+i]=cn[ti])*c++=cn[tF]=cn[tf]=af(NF);cn[tC]=cn[tc]=ac(32);cn[tS]=cn[ts]=as(0);F(tn-to,cn[to+i]=au)F(5,UC k=A(tdt,ttm,tmn,tsc,tmo)[i];cn[k]=atq(k,NIT))*c++=cn[tnp]=antp(NL);*c++=cn[tsp]=ansp(NL);F(tSP-tDT+1,cn[tDT+i]=cn[tdt+i])//nulls (a temporal list's, its atom's); a temporal's is its typed null (2.9.0: it was ::), so 0#d keeps it for first and a join's missing row
+- Q(c-b<=32);cns=aV(tA,c-b,b);arena_init(0);}//arena_init: reserve the 16MB HFT scratchpad
++ Q(c-b<=32);cns=aV(tA,c-b,b);
++#if !defined(xous)   //xous: arena_alloc() makes it when it is first used
++ arena_init(0);
++#endif
++}//arena_init: reserve the 16MB HFT scratchpad
+ // amber 2.3: envp sits right after argv's NULL on Linux and macOS, not on Cygwin
+ // (its DLL builds argv on the heap), where env walked garbage and `pe crashed.
+ #if defined(__CYGWIN__)
+diff -ruN -x libamber.map -x xous src/o.c csrc/o.c
+--- a/o.c	2026-12-04 17:20:18
++++ b/o.c	2026-12-04 17:31:42
+@@ -233,7 +233,11 @@
+  // interleaved base/new x3: 87-90 ms before, 106-109 ms after -- a 21%
+  // REGRESSION. Restored verbatim; the lesson is recorded rather than the code.
+  RGC(A r[  256]={};UC b[  256];U nb=0;U c[  256]={};F(xn,UC v=xg;I(!c[v]++,b[nb++]=v))A z=aA(nb);F(nb,za=r[b[i]]=aI(c[b[i]]))I(!nb,*zA=emp(tG))MS(c,0,SZ c);F(xn,UC v=xg;_I(r[v])[c[v]++]=i)x(am(aV(xt,nb,b),z)))
++#if defined(xous)   //xous: the counting group below needs ~900 KB of stack; sort instead
++ RH(K1("{$[x;x[*'g]!g@:<g:(&~(~*s)=':s:x i)_i:<x;x!0#,!0]}",x))   //as RI's fallback
++#else
+  RH( A r[65536]={};UH b[65536];U nb=0;U c[65536]={};F(xn,UH v=xh;I(!c[v]++,b[nb++]=v))A z=aA(nb);F(nb,za=r[b[i]]=aI(c[b[i]]))I(!nb,*zA=emp(tG))MS(c,0,SZ c);F(xn,UH v=xh;_I(r[v])[c[v]++]=i)x(am(aV(xt,nb,b),z)))
++#endif
+  RI(P(!xn,K1("{x!0#,!0}",x))
+   {A g_=grpI(x);P(g_,x(g_))}   /* O(n) counting group; 0 = range too wide, sort instead */
+   K1("{$[x;x[*'g]!g@:<g:(&~(~*s)=':s:x i)_i:<x;x!0#,!0]}",x))
+diff -ruN -x libamber.map -x xous src/wasmlibc.c csrc/wasmlibc.c
+--- a/wasmlibc.c	2026-12-04 17:20:18
++++ b/wasmlibc.c	2026-12-04 17:38:06
+@@ -63,7 +63,12 @@
+ }
+ 
+ /* ---- env: no real process environment in a browser --------------------- */
++#if defined(xous)   /* xous: a few settings the host hands in (glue.c amb_xous_setenv) */
++char *amb_xous_getenv(const char *name);
++char *getenv(const char *name) { return amb_xous_getenv(name); }
++#else
+ char *getenv(const char *name) { (void)name; return 0; }
++#endif
+ 
+ /* ---- a few string.h odds and ends not already in 0.c -------------------- */
+ int strncmp(const char *a, const char *b, size_t n) {
+@@ -153,12 +158,14 @@
+     return lseek(f->fd, off, whence) < 0 ? -1 : 0;
+ }
+ long ftell(FILE *f) { return lseek(f->fd, 0, SEEK_CUR); }
++#if !defined(xous)   /* xous: compiler_builtins / libc provide round */
+ /* round, for __builtin_round (2.c's tcf): half away from zero, as C's (JS's Math.round goes half up) */
+ double round(double x) {
+     if (!(x < 4503599627370496.0 && x > -4503599627370496.0)) return x;   /* NaN, inf, or no fraction */
+     double t = (double)(long long)x, d = x - t;
+     return d >= 0.5 ? t + 1 : d <= -0.5 ? t - 1 : t;
+ }
++#endif
+ /* pwrite (i.c writes a file from its start): lseek there, write, and put the offset back, as pwrite leaves it */
+ ssize_t pwrite(int fd, const void *b, size_t n, off_t off) {
+     off_t c = lseek(fd, 0, SEEK_CUR);
+@@ -169,6 +176,7 @@
+ }
+ void _exit(int code) { exit(code); }
+ 
++#if !defined(xous)   /* xous: compiler_builtins / libc provide these */
+ /* ---- __int128 compiler-rt helpers --------------------------------------
+  * src/s.c's hash function uses `__uint128_t` for a 128x64-bit multiply plus
+  * a variable-amount shift, which clang lowers to calls to __multi3 (128x128
+@@ -207,6 +215,8 @@
+     }
+     return r.v;
+ }
++
++#endif
+ 
+ /* ---- pthread: single-threaded emulation (see wsys/pthread.h) ----------- */
+ int pthread_create(pthread_t *th, const void *attr, void *(*start)(void *), void *arg) {
+diff -ruN -x libamber.map -x xous src/wsys/sys/ioctl.h csrc/wsys/sys/ioctl.h
+--- a/wsys/sys/ioctl.h	1969-12-31 16:00:00
++++ b/wsys/sys/ioctl.h	2026-12-04 17:34:36
+@@ -0,0 +1,8 @@
++/* minimal sys/ioctl.h -- added for the Xous build: i.c sizes its plots to the
++ * terminal with TIOCGWINSZ, answered from the host's screen size (glue.c). */
++#ifndef WSYS_SYS_IOCTL_H
++#define WSYS_SYS_IOCTL_H
++#define TIOCGWINSZ 0x5413
++struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
++int ioctl(int fd, unsigned long req, ...);
++#endif
+diff -ruN -x libamber.map -x xous src/wsys/unistd.h csrc/wsys/unistd.h
+--- a/wsys/unistd.h	2026-12-04 17:20:18
++++ b/wsys/unistd.h	2026-12-04 17:34:51
+@@ -13,6 +13,7 @@
+ off_t lseek(int fd, off_t off, int whence);
+ ssize_t pwrite(int fd, const void *buf, size_t n, off_t off);   /* wasmlibc.c: lseek + write */
+ long sysconf(int name);
++int isatty(int fd);   /* Xous build: glue.c, always 0 (no terminal: no ANSI colour) */
+ char *getcwd(char *buf, size_t n);
+ int chdir(const char *path);
+ int dup(int fd);
