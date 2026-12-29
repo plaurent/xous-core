@@ -6,6 +6,8 @@
 //! also runs programs written in the edlin app.
 
 mod grid;
+mod help;
+mod history;
 mod predictor;
 mod programs;
 mod ui;

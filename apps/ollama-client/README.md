@@ -67,6 +67,14 @@ The title bar shows the current model and a `first-last/total` line indicator.
 After a reply arrives the view jumps to the **top** of that reply so you read it
 from the beginning, then scroll down through it.
 
+### Talking to the pi coding agent
+
+[`pi-bridge/`](pi-bridge/README.md) is a small Python server that speaks the
+same API as Ollama but hands each message to the [pi](https://pi.dev) agent on
+your computer. Run `python3 pi-bridge/pi_bridge.py` there, point the app at
+port 11435 and pick the model `pi`. It's experimental and for your LAN only,
+because pi's tools run commands on that computer.
+
 ## How it works
 
 - `config.rs` — host / port / model, persisted in the PDDB dict `ollama.config`.

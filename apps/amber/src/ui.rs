@@ -19,6 +19,8 @@ use gam::*;
 use num_traits::ToPrimitive;
 
 use crate::grid::{self, Piece, Size};
+use crate::help;
+use crate::history::{Key, Recall};
 use crate::worker::{Finished, Job, Worker};
 use crate::{AppOp, programs};
 
@@ -48,15 +50,31 @@ Amber is a q/k array language. Try:
   select sum v by s from t
   plot sin 0.1*!60
 Commands:
+  \\         Amber's help topics
+             (\\+ verbs, \\q functions ...)
   \\l name   run an edlin program
   \\l tour.k  Amber's guided tour
   \\v        your variables
   \\t expr   time an expression
+Enter on an empty line recalls the
+last line; Up/Down step through
+earlier ones, Left/Right edit,
+Enter runs it.
 Keys: F1 programs  F2 help
 F3 scroll/edit  F4 interrupt, font
 size, clear
 Programs are saved in the edlin app
 (\"w name\"); F1 lists them.";
+
+/// What the app does itself with one of the terminal REPL's commands.
+enum Local {
+    /// show this text (a help page, ...)
+    Show(String),
+    /// clear the screen
+    Clear,
+    /// run this line instead
+    Eval(String),
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -112,6 +130,8 @@ pub(crate) struct AmberApp {
     size: Size,
     /// ↑↓←→ scroll the transcript (else they move the input cursor). F3 toggles.
     scroll_mode: bool,
+    /// line history, and browsing it in the input line (Enter on an empty line)
+    recall: Recall,
 
     /// the standard library has loaded
     ready: bool,
@@ -184,6 +204,7 @@ impl AmberApp {
             cols,
             size,
             scroll_mode: false,
+            recall: Recall::new(),
             ready: false,
             running: None,
             waiting: VecDeque::new(),
@@ -289,6 +310,11 @@ impl AmberApp {
     /// Raw arrow / function keys, delivered alongside the IME (which handles
     /// typing and Enter itself).
     pub(crate) fn key(&mut self, k: char) {
+        // the IME has this key too: follow what it does to the input line, and
+        // pass over keys we typed into it ourselves
+        if self.recall.key(k) == Key::Echo {
+            return;
+        }
         match k {
             '\u{11}' => self.programs_menu(),
             '\u{12}' => self.help(),
@@ -296,14 +322,37 @@ impl AmberApp {
             '\u{14}' => self.display_menu(),
             '↑' if self.scroll_mode => self.scroll_by(-1),
             '↓' if self.scroll_mode => self.scroll_by(1),
+            '↑' if self.recall.browsing().is_some() => {
+                let keys = self.recall.older();
+                self.type_keys(keys);
+            }
+            '↓' if self.recall.browsing().is_some() => {
+                let keys = self.recall.newer();
+                self.type_keys(keys);
+            }
             '←' if self.scroll_mode => self.scroll_by(-(self.visible_rows as isize - 1).max(1)),
             '→' if self.scroll_mode => self.scroll_by((self.visible_rows as isize - 1).max(1)),
             _ => {}
         }
     }
 
+    /// Type `keys` into the input line (see history.rs), and say where in the
+    /// history we are.
+    fn type_keys(&mut self, keys: Option<String>) {
+        if let Some(keys) = keys {
+            self.gam.type_chars(&keys).ok();
+        }
+        match self.recall.browsing() {
+            Some((i, n)) => self.set_status(&format!("History {}/{}: ↑ older, ↓ newer.", i, n)),
+            None => self.set_status("Edit mode."),
+        }
+        self.force_redraw();
+    }
+
     fn toggle_scroll_mode(&mut self) {
         self.scroll_mode = !self.scroll_mode;
+        // the arrows scroll now, so they can't browse; the recalled line stays to edit
+        self.recall.leave();
         if !self.scroll_mode {
             self.scroll = self.max_scroll();
         }
@@ -319,8 +368,18 @@ impl AmberApp {
     pub(crate) fn submit_line(&mut self, text: &str) {
         let line = text.trim_end();
         if line.trim().is_empty() {
+            // Enter on an empty line: browse the history in the input line
+            self.scroll_mode = false;
+            match self.recall.start() {
+                Some(keys) => self.type_keys(Some(keys)),
+                None => {
+                    self.set_status("No lines yet to recall.");
+                    self.force_redraw();
+                }
+            }
             return;
         }
+        self.recall.record(line);
         if line.len() >= MAX_LINE {
             self.add(
                 Kind::Note,
@@ -342,16 +401,74 @@ impl AmberApp {
 
     /// Echo the next waiting line and hand it to the interpreter.
     fn run_next(&mut self) {
-        let Some(line) = self.waiting.pop_front() else { return };
-        self.scroll_mode = false;
-        self.add(Kind::Input, &format!("{}{}", PROMPT, line));
-        self.running = Some((Instant::now(), self.last_entry_line));
-        self.out_entry = None;
-        self.worker.submit(Job::Eval(line));
-        self.set_status("Running…");
-        self.start_ticking();
-        self.follow();
+        while let Some(line) = self.waiting.pop_front() {
+            self.scroll_mode = false;
+            self.add(Kind::Input, &format!("{}{}", PROMPT, line));
+            let echo = self.last_entry_line;
+            // the terminal REPL's own commands, which the interpreter doesn't know
+            let line = match self.repl_command(&line) {
+                None => line,
+                Some(Local::Eval(l)) => l,
+                Some(Local::Show(text)) => {
+                    self.add(Kind::Listing, &text);
+                    self.show_from(echo);
+                    continue;
+                }
+                Some(Local::Clear) => {
+                    self.clear();
+                    continue;
+                }
+            };
+            self.running = Some((Instant::now(), echo));
+            self.out_entry = None;
+            self.worker.submit(Job::Eval(line));
+            self.set_status("Running…");
+            self.start_ticking();
+            self.follow();
+            self.force_redraw();
+            return;
+        }
+        // nothing went to the interpreter
+        self.ticking.store(false, Ordering::SeqCst);
         self.force_redraw();
+    }
+
+    /// What to do with a line that's one of the commands of Amber's terminal
+    /// REPL (repl.k), not the interpreter's: None for an ordinary line.
+    fn repl_command(&self, line: &str) -> Option<Local> {
+        let line = line.trim();
+        if let Some(page) = help::for_line(line, self.cols) {
+            return Some(Local::Show(page));
+        }
+        let (cmd, arg) = line.split_once(' ').map_or((line, ""), |(c, a)| (c, a.trim()));
+        match cmd {
+            "\\clear" => Some(Local::Clear),
+            "\\grid" => Some(match arg {
+                "clean" | "rounded" | "sharp" | "heavy" => Local::Eval(format!("GRID:`{}", arg)),
+                _ => Local::Show("\\grid clean|rounded|sharp|heavy: how tables are drawn".into()),
+            }),
+            "\\a" => Some(Local::Show(format!(
+                "{}\nThe licence: the GNU AGPLv3, https://www.gnu.org/licenses/agpl-3.0.html",
+                include_str!("../engine/NOTICE").trim_end()
+            ))),
+            "\\sb" => {
+                Some(Local::Show("No status bar here: the title and status lines show the same.".into()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Show what was added since line `from`: from its start, in scroll mode,
+    /// if it's longer than the screen (as for a long result), else the bottom.
+    fn show_from(&mut self, from: usize) {
+        if self.lines.len().saturating_sub(from) > self.visible_rows {
+            self.scroll = from.min(self.max_scroll());
+            self.scroll_mode = true;
+            self.set_status("Scroll mode: Up/Down a line, Left/Right a page. F3 to type.");
+        } else {
+            self.scroll_mode = false;
+            self.scroll = self.max_scroll();
+        }
     }
 
     fn start_ticking(&mut self) {
@@ -629,6 +746,7 @@ impl AmberApp {
         mix(&(self.lines.len() as u64).to_le_bytes());
         mix(self.lines.last().map(|l| l.text.as_bytes()).unwrap_or(&[]));
         mix(&[self.scroll_mode as u8, self.size as u8, self.running.is_some() as u8]);
+        mix(&self.recall.browsing().map_or(0, |(i, _)| i as u64 + 1).to_le_bytes());
         mix(self.status.as_bytes());
         h
     }
@@ -662,7 +780,14 @@ impl AmberApp {
         } else {
             "ready"
         };
-        let title = format!("Amber · {} · {}", state, if self.scroll_mode { "SCROLL" } else { "EDIT" });
+        let mode = if self.scroll_mode {
+            "SCROLL"
+        } else if self.recall.browsing().is_some() {
+            "HISTORY"
+        } else {
+            "EDIT"
+        };
+        let title = format!("Amber · {} · {}", state, mode);
         self.text(4, 2, &truncate(&title, self.chrome_chars().saturating_sub(10)), GlyphStyle::Regular);
         if self.lines.len() > self.visible_rows {
             let last = (self.scroll + self.visible_rows).min(self.lines.len());
@@ -736,6 +861,8 @@ impl AmberApp {
         self.text(4, fy, &truncate(&self.status, self.chrome_chars()), GlyphStyle::Regular);
         let hint = if self.scroll_mode {
             "↑↓ line  ←→ page  F3 edit  F4 more"
+        } else if self.recall.browsing().is_some() {
+            "↑↓ history  ←→ edit  Enter runs it"
         } else {
             "F1 programs F2 help F3 scroll F4 more"
         };

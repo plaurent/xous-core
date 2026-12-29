@@ -1,7 +1,7 @@
 diff -ruN -x libamber.map -x xous src/0.c csrc/0.c
 --- a/0.c	2026-12-04 17:20:18
-+++ b/0.c	2026-12-04 18:00:28
-@@ -79,14 +79,29 @@
++++ b/0.c	2026-12-04 22:54:20
+@@ -79,14 +79,33 @@
   // lets the initializer determine the real size (so both problems go away
   // at once: no overrun, and `ns` is finally correct) and keeps working
   // automatically as genfs.py's file list grows or shrinks.
@@ -19,8 +19,12 @@ diff -ruN -x libamber.map -x xous src/0.c csrc/0.c
 -  {0},{0},{0},{0},{0},{0},{0},{0}   //2.8.0: free slots (a 0), for files the page hands in (vfsadd) or Amber creates
 +  VFSFREE   //2.8.0: free slots (a 0), for files the page hands in (vfsadd) or Amber creates
   };Z ST{C i;N o;}d[8]={{.i=1},{.i=1},{.i=1}};Z CO I ns=L(s),nd=L(d);//d:fd table
++ #if defined(xous)   //xous: a bad fd is -1, as callers expect: EBADF (9) read as "9 bytes read" looped forever
++ #define FI P((U)f>=nd||!d[f].i,(errno=EBADF,-1))I i=d[f].i;
++ #else
   #define FI P((U)f>=nd||!d[f].i,EBADF)I i=d[f].i;//validate fd "f" and get inode "i"
 - I open(S p,I v,...)_(I m=SL(p);P(m>=SZ s[0].p,ENAMETOOLONG)I i=0;W(i<ns&&strcmp(s[i].p,p),i++)
++ #endif
 + I vfsadd(S p,C*a,N n);
 + Z I vopen(S p,I v,...)_(I m=SL(p);P(m>=SZ s[0].p,ENAMETOOLONG)I i=0;W(i<ns&&strcmp(s[i].p,p),i++)
 + #if defined(xous)
@@ -34,7 +38,7 @@ diff -ruN -x libamber.map -x xous src/0.c csrc/0.c
   //2.8.0: a file from the page (a CSV dropped on the notepad): its name p, n bytes at a, which the store keeps. A name
   //already there is replaced. 0, or ENAMETOOLONG / ENOSPC
   I vfsadd(S p,C*a,N n)_(I m=SL(p);P(!m||m>=SZ s[0].p,ENAMETOOLONG)I i=2;W(i<ns&&strcmp(s[i].p,p),i++)
-@@ -98,8 +113,14 @@
+@@ -98,8 +117,14 @@
   off_t lseek(I f,off_t o,I w)_(FI;o=w==SEEK_CUR?o+d[f].o:w==SEEK_END?o+s[i].n:w==SEEK_SET?o:-1;P(o<0,EINVAL)d[f].o=o)
   I fstat(I f,ST stat*r)_(FI;I n=s[i].n;
    *r=(TY(*r)){.st_ino=i,.st_mode=S_IFCHR,.st_nlink=1,.st_size=n,.st_blksize=512,.st_blocks=n+511>>9};0)
@@ -49,7 +53,7 @@ diff -ruN -x libamber.map -x xous src/0.c csrc/0.c
   I gettimeofday(ST timeval*a,V*b)_(js_time((V*)&a->tv_sec,(V*)&a->tv_usec);0)
   V exit(I v){js_exit(v);}
   // dup() has no stub here in the same way dup2/fork/execve below do, even
-@@ -137,14 +158,18 @@
+@@ -137,14 +162,18 @@
   ST dirent*readdir(DIR*x)_((V*)0)
   I closedir(DIR*x)_(0)
  
@@ -184,6 +188,22 @@ diff -ruN -x libamber.map -x xous src/b.c csrc/b.c
    // 2.9.1: do's test and count in one: a packed counter over 0 counts down in place; anything else (a long, a float)
    // goes the long way, as the code this replaces did (0<x, then -1+x), so the counts and the errors are as before
    C(bD,A*p=l+b[0];UC n=b[1];b+=2;A x=*p;                                                             //do        |bD,i,n|.. -> ..               |locals[i]>0: locals[i]-:1, else PC+:n
+diff -ruN -x libamber.map -x xous src/i.c csrc/i.c
+--- a/i.c	2026-12-04 17:20:18
++++ b/i.c	2026-12-04 22:54:38
+@@ -85,8 +85,12 @@
+ 
+ Z A rda(I f)_(A x=aC(256-HD);L m=0,k;W((k=read(f,xV+m,xn-m))>0,m+=k;I(m+1000000>xn&&2*m>xn,A y=aC(2*xn+HD);MC(yV,xV,m);x=x(y)))close(f);AN(m,x))
+ Z I lC(A x)_(XA(F(xn,P(_t(xa)-tC,0))1)0)//list of strings?
++#if defined(xous)   //xous: no processes to run (\cmd, `x): fail at once; the wasm stubs' pipe() left its fds unset
++A1(frk,mr(x);err0("shell: none on this device"))
++#else
+ A1(frk,P(!xtA||xn-2,et(x))A y=kv(&x);P(!lC(x)||!ytC,y(ed(x)))F(xn,P(pnul(xa),y(ed(x))))x=Ny(e1f(str0,x));S a[xn+1];F(xn,a[i]=_V(xa))a[xn]=0;I p[4];pipe(p);pipe(p+2);I pid=fork();
+  P(!pid,dup2(*p,0);dup2(p[3],1);F(4,close(p[i]))exit(execve(*a,(C**)a,(C*CO*)env));0)close(*p);close(p[3]);N(v1c(ai(p[1]),x(y)));close(p[1]);A x=rda(p[2]);wait4(pid,0,0,0);x)
++#endif
+ // amber: fork-based parallel-each.  x=(f;y): apply f to each item of y across
+ // AMBER_THREADS worker processes (default: online CPU count, see peachCPUs()
+ // below).  Each worker computes its slice,
 diff -ruN -x libamber.map -x xous src/inspect.c csrc/inspect.c
 --- a/inspect.c	2026-12-04 17:20:18
 +++ b/inspect.c	2026-12-04 18:01:13

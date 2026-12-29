@@ -91,7 +91,11 @@ I pg=4096;//pagesize
   #include"o/w/fs.h"
   VFSFREE   //2.8.0: free slots (a 0), for files the page hands in (vfsadd) or Amber creates
  };Z ST{C i;N o;}d[8]={{.i=1},{.i=1},{.i=1}};Z CO I ns=L(s),nd=L(d);//d:fd table
+ #if defined(xous)   //xous: a bad fd is -1, as callers expect: EBADF (9) read as "9 bytes read" looped forever
+ #define FI P((U)f>=nd||!d[f].i,(errno=EBADF,-1))I i=d[f].i;
+ #else
  #define FI P((U)f>=nd||!d[f].i,EBADF)I i=d[f].i;//validate fd "f" and get inode "i"
+ #endif
  I vfsadd(S p,C*a,N n);
  Z I vopen(S p,I v,...)_(I m=SL(p);P(m>=SZ s[0].p,ENAMETOOLONG)I i=0;W(i<ns&&strcmp(s[i].p,p),i++)
  #if defined(xous)

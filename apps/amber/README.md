@@ -21,6 +21,12 @@ MSFT|       411.2
 Type a line and press Enter. Its result prints below it. Lines typed while one
 is still running wait their turn.
 
+**History:** press Enter on an empty line and the last line you entered comes
+back into the input line. ↑ and ↓ step to older and newer lines; ← and → move
+the cursor to edit one; Enter runs it. ↓ past the newest line empties the input
+line and leaves history mode. The last 100 lines are kept, but not between runs
+of the app, and lines longer than 127 characters aren't recalled.
+
 | Key | Does |
 |-----|------|
 | F1 | Programs saved in edlin: run one (`\l name`) or show its source |
@@ -30,6 +36,10 @@ is still running wait their turn.
 
 A result too long for the screen opens at its first line in scroll mode. F3
 goes back to typing.
+
+**Help:** `\` lists Amber's help topics, and `\X` opens one: `\+` verbs, `\'`
+adverbs, `\q` functions, `\j` tables and qSQL, `\k` REPL commands, and more.
+The pages are those of Amber's terminal REPL, laid out for the screen.
 
 ### Programs from edlin
 
@@ -45,8 +55,9 @@ Amber's own examples are built in too: `\l tour.k`, `\l basics.k` and
 
 - **Errors are one line, q-style:** `'type` plus the line with a caret.
   Amber's multi-line diagnostics don't fit the screen.
-- **Tables print in ASCII** (`GRID:`clean`), with no colour, because the device
-  fonts have no box-drawing glyphs.
+- **Tables print in ASCII** (`\grid clean`), with no colour. `\grid rounded`,
+  `sharp` or `heavy` draws boxes instead, which the app renders as graphics
+  because the device fonts have no box-drawing glyphs.
 - **Plots still work.** Their braille and box-drawing characters are drawn as
   graphics and sized to the screen.
 - **No disk, sockets or threads.** The only files are the standard library and
@@ -55,6 +66,11 @@ Amber's own examples are built in too: `\l tour.k`, `\l basics.k` and
 - **`\v` lists only your own variables.** On a computer it also lists the
   standard library's.
 - **`\\` doesn't close the app.** Switch apps to leave.
+- **The terminal REPL's commands are the app's.** The app handles `\`, `\X`,
+  `\grid`, `\clear` and `\a` itself, because they belong to Amber's terminal
+  REPL (`repl.k`), which the app doesn't run. `\p`, `\cd` and the
+  terminal's editing keys don't apply. Any other `\word` is a shell command in
+  Amber, and there's no shell here, so it gives `'shell`.
 - **Limits:**
   - Lines can be up to 8 KB.
   - Each line's output is cut at 64 KB.
@@ -91,6 +107,8 @@ Both use the system cc.
 | `src/main.rs` | Xous server loop and heap limit |
 | `src/ui.rs` | Transcript, scrolling, F-key menus, drawing |
 | `src/grid.rs` | Text layout on a character grid |
+| `src/help.rs` | Amber's help pages (`\`, `\+` ...), from `engine/k/repl-help.txt` |
+| `src/history.rs` | Line history, typed back into the IME's input line as edlin retypes a line |
 | `src/worker.rs` | The interpreter's thread (2 MB stack) and its output stream |
 | `src/programs.rs` | Reads edlin's files from the PDDB |
 | `src/predictor.rs` | A no-op IME predictor |
@@ -142,6 +160,10 @@ change is marked `xous` and collected in `engine/xous.patch`:
   - The environment after `argv` is now terminated. `peach` and `` `env ``
     read past it before.
   - The prime-sieve buffer is aligned. The CPU traps on misaligned loads.
+  - Shell commands (`\ls`, `` `x ``) fail with `'shell` straight away. They
+    used to hang: the stubbed `pipe()` left its file descriptors unset.
+  - Reading or writing a bad file descriptor returns -1. It used to return
+    `EBADF` (9), which callers took for 9 bytes read, and looped forever.
 - **Features:**
   - Longer file names and more slots in the file store.
   - Files the store lacks are fetched from the host.
@@ -151,16 +173,19 @@ change is marked `xous` and collected in `engine/xous.patch`:
 
 To move to a newer Amber, copy its `src/` over `engine/csrc/` (keeping
 `csrc/xous/`) and the standard-library scripts into `engine/k/`. Then apply
-`xous.patch` and fix any rejects.
+`xous.patch` and fix any rejects. The help pages are the end of `repl.k`, after
+its closing `/` line: `awk '/^\/$/{f=1;next} f' repl.k > engine/k/repl-help.txt`.
 
 ### What was checked
 
 - On the build machine, the engine passes `tests/engine.rs`, and a sanitizer
   build ran 300+ REPL lines with no misaligned accesses.
-- `grid.rs` has unit tests.
+- `grid.rs`, `history.rs` and `help.rs` have unit tests. Every help page
+  fits the screen at all three font sizes. The history tests check the
+  copy of the input line against a model of the IME's editing.
 - The app builds and links for `riscv32imac-unknown-xous-elf`. The interpreter
   uses about 1 MB of heap once the standard library is loaded.
-- It has not yet been run on a Precursor or in Renode.
+- It runs on the Precursor.
 
 ## License
 

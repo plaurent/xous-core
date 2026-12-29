@@ -47,7 +47,15 @@ fn engine() {
     // runaway recursion (that isn't a tail call, which loops) is an error, not a crash
     let (_, e) = run(&out, "g:{1+g x};g 1");
     assert!(e.starts_with("'stack"), "{}", e);
-    // peach walks the environment, which must end
+    // \cmd runs a shell command: there's none, and it must say so rather than hang
+    for line in ["\\ls", "\\`k", "`x(,,\"/bin/sh\"),,\"ls\""] {
+        let t = Instant::now();
+        let (st, e) = run(&out, line);
+        assert_eq!(st, Status::Done, "{}", line);
+        assert!(e.starts_with("'shell"), "{}: {:?}", line, e);
+        assert!(t.elapsed() < Duration::from_secs(2), "{} took {:?}", line, t.elapsed());
+    }
+        // peach walks the environment, which must end
     assert_eq!(run(&out, "peach[{x*2};1 2 3]").1, "2 4 6\n");
 
     // an endless loop, and an endless chain of calls, stop when interrupted

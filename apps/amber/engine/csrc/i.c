@@ -85,8 +85,12 @@ A2(v2c,P(!xts||!ytA,et(y))P(yn-2,el(y))P(!_ts(yx)||!_ti(yy),et(y))I k=_v(yy);y(0
 
 Z A rda(I f)_(A x=aC(256-HD);L m=0,k;W((k=read(f,xV+m,xn-m))>0,m+=k;I(m+1000000>xn&&2*m>xn,A y=aC(2*xn+HD);MC(yV,xV,m);x=x(y)))close(f);AN(m,x))
 Z I lC(A x)_(XA(F(xn,P(_t(xa)-tC,0))1)0)//list of strings?
+#if defined(xous)   //xous: no processes to run (\cmd, `x): fail at once; the wasm stubs' pipe() left its fds unset
+A1(frk,mr(x);err0("shell: none on this device"))
+#else
 A1(frk,P(!xtA||xn-2,et(x))A y=kv(&x);P(!lC(x)||!ytC,y(ed(x)))F(xn,P(pnul(xa),y(ed(x))))x=Ny(e1f(str0,x));S a[xn+1];F(xn,a[i]=_V(xa))a[xn]=0;I p[4];pipe(p);pipe(p+2);I pid=fork();
  P(!pid,dup2(*p,0);dup2(p[3],1);F(4,close(p[i]))exit(execve(*a,(C**)a,(C*CO*)env));0)close(*p);close(p[3]);N(v1c(ai(p[1]),x(y)));close(p[1]);A x=rda(p[2]);wait4(pid,0,0,0);x)
+#endif
 // amber: fork-based parallel-each.  x=(f;y): apply f to each item of y across
 // AMBER_THREADS worker processes (default: online CPU count, see peachCPUs()
 // below).  Each worker computes its slice,
